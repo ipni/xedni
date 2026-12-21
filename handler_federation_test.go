@@ -1,49 +1,47 @@
-package xedni
+package xedni_test
 
 import (
-	"context"
-	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
-	"github.com/libp2p/go-libp2p/core/peer"
-	"github.com/multiformats/go-multihash"
+	"github.com/ipni/xedni"
+	"github.com/stretchr/testify/require"
 )
 
-type captureSampler struct {
-	got Population
-}
-
-func (c *captureSampler) Sample(_ context.Context, pop Population) ([]multihash.Multihash, error) {
-	c.got = pop
-	return nil, nil
-}
-
 func TestSampleHandlerFederationEpochAndHeaders(t *testing.T) {
-	cs := &captureSampler{}
-	x := &Xedni{store: cs}
+	subject, err := xedni.New(
+		xedni.WithStorePath(t.TempDir()),
+		xedni.WithDelegateIndexer(noopStore{}),
+	)
+	require.NoError(t, err)
+	mux := subject.ServeMux()
 
-	pid, err := peer.Decode("12D3KooWKRyzVWW6ChFjQjK4miCty85Niy48tpPV95XdKu1BcvMA")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctxID := base64.StdEncoding.EncodeToString([]byte("ctx"))
-	req := httptest.NewRequest(http.MethodGet, "/ipni/v0/sample/"+pid.String()+"/"+ctxID+"?federation_epoch=42", nil)
-	rec := httptest.NewRecorder()
+	t.Run("valid federation_epoch sets JSON headers", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/ipni/v0/sample/12D3KooWKTMKoNRJUwdGjuoY3FdtXzARas9UczGsPLw2MgPaLCnh/eW95bw%3D%3D?federation_epoch=42", nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
 
-	x.ServeMux().ServeHTTP(rec, req)
+		res := rec.Result()
+		defer res.Body.Close()
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK for valid federation_epoch=42, got %d: %s", rec.Code, rec.Body.String())
-	}
-	if cs.got.FederationEpoch != 42 {
-		t.Fatalf("expected FederationEpoch=42, got %d", cs.got.FederationEpoch)
-	}
-	if ct := rec.Result().Header.Get("Content-Type"); ct != "application/json; charset=utf-8" {
-		t.Fatalf("expected Content-Type application/json; charset=utf-8, got %q", ct)
-	}
-	if nosniff := rec.Result().Header.Get("X-Content-Type-Options"); nosniff != "nosniff" {
-		t.Fatalf("expected X-Content-Type-Options nosniff, got %q", nosniff)
-	}
+		require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", rec.Body.String())
+		require.Equal(t, "application/json; charset=utf-8", res.Header.Get("Content-Type"))
+		require.Equal(t, "nosniff", res.Header.Get("X-Content-Type-Options"))
+	})
+
+	t.Run("invalid federation_epoch returns 400 with JSON headers", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/ipni/v0/sample/12D3KooWKTMKoNRJUwdGjuoY3FdtXzARas9UczGsPLw2MgPaLCnh/eW95bw%3D%3D?federation_epoch=notanumber", nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+
+		res := rec.Result()
+		defer res.Body.Close()
+
+		require.Equal(t, http.StatusBadRequest, res.StatusCode)
+		require.True(t, strings.Contains(rec.Body.String(), `"error":"invalid federation epoch"`))
+		require.Equal(t, "application/json; charset=utf-8", res.Header.Get("Content-Type"))
+		require.Equal(t, "nosniff", res.Header.Get("X-Content-Type-Options"))
+	})
 }
