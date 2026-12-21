@@ -81,7 +81,7 @@ func (x *Xedni) sampleHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if query.Has("federation_epoch") {
-		fedEpoch, err := strconv.ParseUint(query.Get("max"), 10, 64)
+		fedEpoch, err := strconv.ParseUint(query.Get("federation_epoch"), 10, 64)
 		if err != nil {
 			x.writeJson(w, http.StatusBadRequest, Error{
 				Error: "invalid federation epoch",
@@ -108,10 +108,10 @@ func (x *Xedni) sampleHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (x *Xedni) writeJson(w http.ResponseWriter, statusCode int, v any) {
-	w.WriteHeader(statusCode)
 	h := w.Header()
 	h.Set("Content-Type", "application/json; charset=utf-8")
 	h.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(statusCode)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		logger.Errorw("Failed to write JSON", "status", statusCode, "error", err)
 	}
